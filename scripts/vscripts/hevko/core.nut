@@ -610,7 +610,23 @@ if (!("Hevko" in getroottable()))
 			function OnGameEvent_adrenaline_used(params) { ::Hevko.ForcePulse() }
 			function OnGameEvent_revive_success(params) { ::Hevko.ForcePulse() }
 			function OnGameEvent_player_incapacitated(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_player_death(params) { ::Hevko.ForcePulse() }
+			function OnGameEvent_player_death(params)
+			{
+				::Hevko.EmitEventHook("player_death", params)
+				::Hevko.ForcePulse()
+			}
+			function OnGameEvent_infected_death(params)
+			{
+				::Hevko.EmitEventHook("infected_death", params)
+			}
+			function OnGameEvent_witch_killed(params)
+			{
+				::Hevko.EmitEventHook("witch_killed", params)
+			}
+			function OnGameEvent_tank_killed(params)
+			{
+				::Hevko.EmitEventHook("tank_killed", params)
+			}
 			function OnGameEvent_item_pickup(params) { ::Hevko.ForcePulse() }
 			function OnGameEvent_player_bot_replace(params) { ::Hevko.ForcePulse() }
 			function OnGameEvent_bot_player_replace(params) { ::Hevko.ForcePulse() }
