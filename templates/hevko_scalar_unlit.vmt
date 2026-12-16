@@ -1,6 +1,6 @@
 "UnlitGeneric"
 {
-	"$basetexture" "models\weapons\v_models\your_mod\glow_layer" //Modify the path here//
+	"$basetexture" "models\weapons\v_models\your_mod\glow_layer"
 	"$model" "1"
 	"$additive" "1"
 	"$nocull" "1"

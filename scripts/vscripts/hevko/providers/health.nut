@@ -1,6 +1,6 @@
-if ("Hevko" in getroottable())
+local H = this.H
 {
-	::Hevko.RegisterProvider("health", function(player, cfg)
+	H.RegisterProvider("health", function(player, cfg)
 	{
 		if (!player || !player.IsValid()) return null
 		local life = NetProps.GetPropInt(player, "m_lifeState")

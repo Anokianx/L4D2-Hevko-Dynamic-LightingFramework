@@ -1,8 +1,11 @@
-if ("Hevko" in getroottable())
+::Hevko2_0_0.Install({
+	id = "example.kill_events"
+	version = "1.0.0"
+	api = 2
+	requires = ["kill_events"]
+}, function(mod)
 {
-	IncludeScript("hevko/events/kill_events", getroottable())
-
-	::Hevko.RegisterKillEvents("weapon_rifle_ak47", {
+	mod.RegisterKillEvents("weapon_rifle_ak47", {
 		author = "Anokianx"
 		streakWindow = 5.0
 		maxStreak = 5
@@ -27,4 +30,4 @@ if ("Hevko" in getroottable())
 			"models/weapons/v_models/your_mod/glow_layer"
 		]
 	})
-}
+})

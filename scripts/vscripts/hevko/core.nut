@@ -1,9 +1,19 @@
-if (!("Hevko" in getroottable()))
+local H = null
 {
-	::Hevko <- {
+	H = {
 		PROJECT = "Hevko"
 		AUTHOR = "Anokianx"
-		VERSION = 1
+		VERSION = "2.0.0"
+		API = 2
+		Warnings = {}
+		function Warn(key, detail)
+		{
+			if (key in Warnings) return
+			local msg = "unknown error"
+			try { msg = detail.tostring() } catch (_) {}
+			Warnings[key] <- msg
+			printl("[Hevko " + VERSION + "] " + key + ": " + msg)
+		}
 
 		Config = {
 			provider = "health"
@@ -23,6 +33,10 @@ if (!("Hevko" in getroottable()))
 		Providers = {}
 		Weapons = {}
 		EventHooks = {}
+		Forwarded = {
+			player_death = true, infected_death = true, witch_killed = true, tank_killed = true,
+			weapon_reload = true, weapon_fire = true, player_say = true
+		}
 		TickHooks = {}
 
 		Runtime = {
@@ -61,13 +75,13 @@ if (!("Hevko" in getroottable()))
 			{
 				try
 				{
-					fn(params)
+					fn(clone params)
 				}
-				catch (e) {}
+				catch (e) { Warn(id + "/" + eventName, e) }
 			}
 		}
 
-		function RegisterWeapon(classname, spec)
+		function BuildWeapon(spec)
 		{
 			local cfg = {
 				author = AUTHOR
@@ -78,7 +92,7 @@ if (!("Hevko" in getroottable()))
 				lerpSpeed = ("lerpSpeed" in spec) ? spec.lerpSpeed : Config.lerpSpeed
 				applyViewModel = ("applyViewModel" in spec) ? spec.applyViewModel : Config.applyViewModel
 				applyWorldModel = ("applyWorldModel" in spec) ? spec.applyWorldModel : Config.applyWorldModel
-				thresholds = ("thresholds" in spec) ? spec.thresholds : Config.health
+				thresholds = clone (("thresholds" in spec) ? spec.thresholds : Config.health)
 				highColor = ("highColor" in spec) ? spec.highColor : [1.0, 1.0, 1.0]
 				midColor = ("midColor" in spec) ? spec.midColor : [1.0, 0.78, 0.35]
 				lowColor = ("lowColor" in spec) ? spec.lowColor : [1.25, 0.28, 0.28]
@@ -115,7 +129,7 @@ if (!("Hevko" in getroottable()))
 			{
 				cfg.worldMaterials = cfg.materials
 			}
-			Weapons[classname] <- cfg
+			return cfg
 		}
 
 		function NormalizeMaterialEntry(item, defaultVar)
@@ -133,7 +147,7 @@ if (!("Hevko" in getroottable()))
 			}
 		}
 
-		function ResolveWeaponKey(wep)
+		function ResolveWeaponKey(wep, configs)
 		{
 			if (!wep || !wep.IsValid()) return null
 			local cls = wep.GetClassname()
@@ -143,10 +157,11 @@ if (!("Hevko" in getroottable()))
 				if (mname && mname.len() > 0)
 				{
 					local mkey = cls + ":" + mname
-					if (mkey in Weapons) return mkey
+					if (mkey in configs) return LegacyOwns(mkey) ? null : mkey
+					if (cls in configs && LegacyOwns(mkey)) return null
 				}
 			}
-			if (cls in Weapons) return cls
+			if (cls in configs && !LegacyOwns(cls)) return cls
 			return null
 		}
 
@@ -154,7 +169,9 @@ if (!("Hevko" in getroottable()))
 		{
 			local pname = cfg.provider
 			if (!(pname in Providers)) return null
-			return Providers[pname](player, cfg)
+			try { return Providers[pname](player, cfg) }
+			catch (e) { Warn(cfg.owner + "/provider/" + pname, e) }
+			return null
 		}
 
 		function FormatOutput(cfg, val)
@@ -325,7 +342,7 @@ if (!("Hevko" in getroottable()))
 			}
 			local rec = {
 				wep = wep
-				key = ResolveWeaponKey(wep)
+				key = ResolveWeaponKey(wep, Weapons)
 				ownerIdx = player.GetEntityIndex()
 				defaultVal = cfg.defaultValue
 				cur = st_cur
@@ -343,22 +360,32 @@ if (!("Hevko" in getroottable()))
 			local moving = false
 			foreach (idx, wb in Runtime.worldBound)
 			{
+				try { if (UpdateWorldBinding(idx, wb, stale, dt)) moving = true }
+				catch (e) { Warn("world/" + wb.key, e) }
+			}
+			foreach (idx in stale) Runtime.worldBound.rawdelete(idx)
+			return moving
+		}
+
+		function UpdateWorldBinding(idx, wb, stale, dt)
+		{
+				local moving = false
 				if (!wb.wep || !wb.wep.IsValid())
 				{
 					ReleaseControlList(wb.list, null)
 					stale.append(idx)
-					continue
+					return false
 				}
 				local owner = wb.wep.GetOwnerEntity()
-				if (!owner || !owner.IsValid() || !owner.IsPlayer() || !owner.IsSurvivor() || !(wb.key in Weapons))
+				if (!owner || !owner.IsValid() || !owner.IsPlayer() || !owner.IsSurvivor() || !(wb.key in Weapons) || LegacyOwns(wb.key))
 				{
 					ReleaseControlList(wb.list, wb.defaultVal)
 					stale.append(idx)
-					continue
+					return false
 				}
 				local cfg = Weapons[wb.key]
 				local res = EvaluateState(owner, cfg)
-				if (res == null) continue
+				if (res == null) return false
 				local target = res.value
 				if (target < 0.0) target = 0.0
 				if (target > 1.0) target = 1.0
@@ -385,17 +412,17 @@ if (!("Hevko" in getroottable()))
 					foreach (c in wb.list) SetControlValue(c, outStr)
 					wb.lastSent = outStr
 				}
-			}
-			foreach (idx in stale)
-			{
-				Runtime.worldBound.rawdelete(idx)
-			}
-			return moving
+				return moving
 		}
 
 		function GetPlayerState(player)
 		{
 			local pid = player.GetEntityIndex()
+			if (pid in Runtime.players && Runtime.players[pid].player != player)
+			{
+				ReleaseViewModelCtrls(Runtime.players[pid].vmCtrls, false)
+				Runtime.players.rawdelete(pid)
+			}
 			if (!(pid in Runtime.players))
 			{
 				Runtime.players[pid] <- {
@@ -418,7 +445,7 @@ if (!("Hevko" in getroottable()))
 			if (!Config.includeBots && IsPlayerABot(player)) return false
 			local st = GetPlayerState(player)
 			local wep = player.GetActiveWeapon()
-			local key = ResolveWeaponKey(wep)
+			local key = ResolveWeaponKey(wep, Weapons)
 			PruneViewModelCtrls(st, key, now)
 
 			if (key == null)
@@ -488,6 +515,13 @@ if (!("Hevko" in getroottable()))
 
 		function Think()
 		{
+			try { return RunFrame() }
+			catch (e) { Warn("frame", e) }
+			return Config.idleScanInterval
+		}
+
+		function RunFrame()
+		{
 			local now = Time()
 			local dt = now - Runtime.lastTickTime
 			if (dt < 0.0) dt = 0.0
@@ -498,13 +532,14 @@ if (!("Hevko" in getroottable()))
 			local p = null
 			while (p = Entities.FindByClassname(p, "player"))
 			{
-				if (p.IsValid() && p.IsSurvivor())
+				try
 				{
-					if (UpdateSurvivor(p, dt, now))
+					if (p.IsValid() && p.IsSurvivor() && UpdateSurvivor(p, dt, now))
 					{
 						anyMoving = true
 					}
 				}
+				catch (e) { Warn("survivor", e) }
 			}
 
 			if (UpdateWorldWeapons(dt, now))
@@ -521,7 +556,7 @@ if (!("Hevko" in getroottable()))
 						anyMoving = true
 					}
 				}
-				catch (e) {}
+				catch (e) { Warn(id + "/tick", e) }
 			}
 
 			local staleP = []
@@ -554,19 +589,15 @@ if (!("Hevko" in getroottable()))
 		{
 			local ent = Runtime.thinkEnt
 			if (ent && ent.IsValid()) return
-			ent = Entities.FindByName(null, "hevko_think")
-			if (!ent || !ent.IsValid())
-			{
-				ent = SpawnEntityFromTable("info_target", { targetname = "hevko_think" })
-			}
-			if (!ent || !ent.IsValid()) return
+			ent = SpawnEntityFromTable("info_target", { targetname = "hevko2_0_0_think" })
+			if (!ent || !ent.IsValid()) throw "think entity unavailable"
 			ent.ValidateScriptScope()
 			local sc = ent.GetScriptScope()
-			sc["HevkoThink"] <- function()
+			sc["Hevko2Think"] <- function()
 			{
-				return ::Hevko.Think()
+				return H.Think()
 			}
-			AddThinkToEnt(ent, "HevkoThink")
+			AddThinkToEnt(ent, "Hevko2Think")
 			Runtime.thinkEnt = ent
 			Runtime.lastTickTime = Time()
 		}
@@ -586,7 +617,6 @@ if (!("Hevko" in getroottable()))
 			}
 			Runtime.players.clear()
 			Runtime.worldBound.clear()
-			Runtime.thinkEnt = null
 			Runtime.lastTickTime = Time()
 			EmitEventHook("reset_runtime", {})
 		}
@@ -594,55 +624,55 @@ if (!("Hevko" in getroottable()))
 		Events = {
 			function OnGameEvent_round_start(params)
 			{
-				::Hevko.ResetRuntime()
-				::Hevko.EnsureThink()
+				H.ResetRuntime()
+				H.EnsureThink()
 			}
 
 			function OnGameEvent_map_transition(params)
 			{
-				::Hevko.ResetRuntime()
+				H.ResetRuntime()
 			}
 
-			function OnGameEvent_player_spawn(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_player_hurt(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_heal_success(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_pills_used(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_adrenaline_used(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_revive_success(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_player_incapacitated(params) { ::Hevko.ForcePulse() }
+			function OnGameEvent_player_spawn(params) { H.ForcePulse() }
+			function OnGameEvent_player_hurt(params) { H.ForcePulse() }
+			function OnGameEvent_heal_success(params) { H.ForcePulse() }
+			function OnGameEvent_pills_used(params) { H.ForcePulse() }
+			function OnGameEvent_adrenaline_used(params) { H.ForcePulse() }
+			function OnGameEvent_revive_success(params) { H.ForcePulse() }
+			function OnGameEvent_player_incapacitated(params) { H.ForcePulse() }
 			function OnGameEvent_player_death(params)
 			{
-				::Hevko.EmitEventHook("player_death", params)
-				::Hevko.ForcePulse()
+				H.EmitEventHook("player_death", params)
+				H.ForcePulse()
 			}
 			function OnGameEvent_infected_death(params)
 			{
-				::Hevko.EmitEventHook("infected_death", params)
+				H.EmitEventHook("infected_death", params)
 			}
 			function OnGameEvent_witch_killed(params)
 			{
-				::Hevko.EmitEventHook("witch_killed", params)
+				H.EmitEventHook("witch_killed", params)
 			}
 			function OnGameEvent_tank_killed(params)
 			{
-				::Hevko.EmitEventHook("tank_killed", params)
+				H.EmitEventHook("tank_killed", params)
 			}
-			function OnGameEvent_item_pickup(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_player_bot_replace(params) { ::Hevko.ForcePulse() }
-			function OnGameEvent_bot_player_replace(params) { ::Hevko.ForcePulse() }
+			function OnGameEvent_item_pickup(params) { H.ForcePulse() }
+			function OnGameEvent_player_bot_replace(params) { H.ForcePulse() }
+			function OnGameEvent_bot_player_replace(params) { H.ForcePulse() }
 			function OnGameEvent_weapon_reload(params)
 			{
-				::Hevko.EmitEventHook("weapon_reload", params)
-				::Hevko.ForcePulse()
+				H.EmitEventHook("weapon_reload", params)
+				H.ForcePulse()
 			}
 			function OnGameEvent_weapon_fire(params)
 			{
-				::Hevko.EmitEventHook("weapon_fire", params)
-				::Hevko.ForcePulse()
+				H.EmitEventHook("weapon_fire", params)
+				H.ForcePulse()
 			}
 			function OnGameEvent_player_say(params)
 			{
-				::Hevko.EmitEventHook("player_say", params)
+				H.EmitEventHook("player_say", params)
 			}
 
 			function OnGameEvent_player_disconnect(params)
@@ -651,14 +681,14 @@ if (!("Hevko" in getroottable()))
 				local p = GetPlayerFromUserID(params.userid)
 				if (!p || !p.IsValid()) return
 				local pid = p.GetEntityIndex()
-				if (pid in ::Hevko.Runtime.players)
+				if (pid in H.Runtime.players)
 				{
-					local st = ::Hevko.Runtime.players[pid]
+					local st = H.Runtime.players[pid]
 					if (st.vmCtrls)
 					{
-						foreach (_, slot in st.vmCtrls) ::Hevko.ReleaseControlList(slot.list, null)
+						foreach (_, slot in st.vmCtrls) H.ReleaseControlList(slot.list, null)
 					}
-					::Hevko.Runtime.players.rawdelete(pid)
+					H.Runtime.players.rawdelete(pid)
 				}
 			}
 		}
@@ -670,12 +700,10 @@ if (!("Hevko" in getroottable()))
 				__CollectEventCallbacks(Events, "OnGameEvent_", "GameEventCallbacks", RegisterScriptGameEventListener)
 				Runtime.eventsBound = true
 			}
-			Runtime.booted = true
 			EnsureThink()
+			Runtime.booted = true
 		}
 	}
 }
 
-IncludeScript("hevko/providers/health", getroottable())
-IncludeScript("hevko/providers/health_delta", getroottable())
-::Hevko.Boot()
+this.H <- H

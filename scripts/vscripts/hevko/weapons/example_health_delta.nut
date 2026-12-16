@@ -1,6 +1,11 @@
-if ("Hevko" in getroottable())
+::Hevko2_0_0.Install({
+	id = "example.health_delta"
+	version = "1.0.0"
+	api = 2
+	requires = ["health_delta"]
+}, function(mod)
 {
-	::Hevko.RegisterWeapon("weapon_rifle", {
+	mod.RegisterWeapon("weapon_rifle", {
 		author = "Anokianx"
 		provider = "health_delta"
 		mode = "scalar"
@@ -14,4 +19,4 @@ if ("Hevko" in getroottable())
 			"models/weapons/v_models/your_mod/glow_layer"
 		]
 	})
-}
+})

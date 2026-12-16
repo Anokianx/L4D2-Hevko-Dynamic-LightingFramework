@@ -1,6 +1,11 @@
-if ("Hevko" in getroottable())
+::Hevko2_0_0.Install({
+	id = "example.color"
+	version = "1.0.0"
+	api = 2
+	requires = ["health"]
+}, function(mod)
 {
-	::Hevko.RegisterWeapon("weapon_rifle", {
+	mod.RegisterWeapon("weapon_rifle", {
 		author = "Anokianx"
 		provider = "health"
 		mode = "color"
@@ -17,4 +22,4 @@ if ("Hevko" in getroottable())
 			"models/weapons/v_models/your_mod/weapon_glow"
 		]
 	})
-}
+})

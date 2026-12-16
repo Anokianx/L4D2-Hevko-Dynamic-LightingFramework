@@ -1,12 +1,13 @@
-if ("Hevko" in getroottable() && !("health_delta" in ::Hevko.Providers))
+local H = this.H
 {
 	local stateByPlayer = {}
 
-	local function GetDeltaState(pid, eff, alive)
+	local function GetDeltaState(pid, eff, alive, player)
 	{
-		if (!(pid in stateByPlayer))
+		if (!(pid in stateByPlayer) || stateByPlayer[pid].player != player)
 		{
 			stateByPlayer[pid] <- {
+				player = player
 				form = 0.0
 				anchorHp = eff
 				lastEff = eff
@@ -17,17 +18,17 @@ if ("Hevko" in getroottable() && !("health_delta" in ::Hevko.Providers))
 		return stateByPlayer[pid]
 	}
 
-	::Hevko.RegisterProvider("health_delta", function(player, cfg)
+	H.RegisterProvider("health_delta", function(player, cfg)
 	{
 		if (!player || !player.IsValid())
 		{
 			return { value = 0.0, tier = 0, raw = 0.0 }
 		}
 
-		local pid = player.GetEntityIndex()
+		local pid = cfg.key + "/" + player.GetEntityIndex()
 		local now = Time()
 
-		if ((pid in stateByPlayer) && stateByPlayer[pid].lastEvalTime == now)
+		if ((pid in stateByPlayer) && stateByPlayer[pid].player == player && stateByPlayer[pid].lastEvalTime == now)
 		{
 			local cached = stateByPlayer[pid]
 			return { value = cached.form, tier = (cached.form >= 0.5) ? 1 : 0, raw = cached.lastEff }
@@ -53,7 +54,7 @@ if ("Hevko" in getroottable() && !("health_delta" in ::Hevko.Providers))
 			if (step < 1.0) step = 20.0
 		}
 
-		local st = GetDeltaState(pid, eff, alive)
+		local st = GetDeltaState(pid, eff, alive, player)
 
 		if (now < st.lastEvalTime)
 		{
@@ -82,11 +83,8 @@ if ("Hevko" in getroottable() && !("health_delta" in ::Hevko.Providers))
 		return { value = st.form, tier = (st.form >= 0.5) ? 1 : 0, raw = eff }
 	})
 
-	if ("RegisterEventHook" in ::Hevko)
+	H.RegisterEventHook("reset_runtime", "health_delta", function(_params)
 	{
-		::Hevko.RegisterEventHook("reset_runtime", "health_delta", function(_params)
-		{
-			stateByPlayer.clear()
-		})
-	}
+		stateByPlayer.clear()
+	})
 }

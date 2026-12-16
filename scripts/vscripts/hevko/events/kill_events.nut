@@ -1,4 +1,4 @@
-if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
+local H = this.H
 {
 	local kev = {
 		AUTHOR = "Anokianx"
@@ -159,19 +159,7 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 
 	local function ResolveKillKey(wep)
 	{
-		if (!wep || !wep.IsValid()) return null
-		local cls = wep.GetClassname()
-		if (cls == "weapon_melee")
-		{
-			local mname = NetProps.GetPropString(wep, "m_strMapSetScriptName")
-			if (mname && mname.len() > 0)
-			{
-				local mkey = cls + ":" + mname
-				if (mkey in kev.Configs) return mkey
-			}
-		}
-		if (cls in kev.Configs) return cls
-		return null
+		return H.ResolveWeaponKey(wep, kev.Configs)
 	}
 
 	local function ResolveAttackerMatch(attacker, params)
@@ -190,7 +178,7 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 			{
 				if (pw in NON_GUN_WEAPONS) return null
 				local pref = "weapon_" + pw
-				local ok = (activeKey == pref || activeKey == pw || activeKey == ("weapon_melee:" + pw) || (activeKey == "weapon_melee" && pw == "melee"))
+				local ok = (activeKey == pref || activeKey == pw || activeKey == ("weapon_melee:" + pw) || (pw == "melee" && wep.GetClassname() == "weapon_melee"))
 				if (!ok) return null
 			}
 		}
@@ -199,14 +187,12 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 		return { key = activeKey, cfg = cfg, wep = wep }
 	}
 
-	local function GetPlayerState(player)
+	local function CreateState(player, key)
 	{
 		local pid = player.GetEntityIndex()
-		if (!(pid in kev.Players))
-		{
-			kev.Players[pid] <- {
+		kev.Players[pid] <- {
 				player = player
-				activeKey = null
+				stateKey = key
 				vmEnt = null
 				ctrlKey = null
 				kCtrls = []
@@ -220,11 +206,8 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 				lastCommonSoundTime = -100.0
 				lastHsPtTime = -100.0
 				lastSpPtTime = -100.0
-			}
 		}
-		local st = kev.Players[pid]
-		st.player = player
-		return st
+		return kev.Players[pid]
 	}
 
 	local function ReleaseList(list, resetVal)
@@ -256,6 +239,18 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 		st.lastK = "0.000"
 	}
 
+	local function GetPlayerState(player, key)
+	{
+		local pid = player.GetEntityIndex()
+		if (pid in kev.Players)
+		{
+			local st = kev.Players[pid]
+			if (st.player == player && st.stateKey == key) return st
+			ReleasePlayerCtrls(st, null)
+		}
+		return CreateState(player, key)
+	}
+
 	local function EnsurePlayerCtrls(st, vm, key, cfg)
 	{
 		if (!vm || !vm.IsValid()) return false
@@ -274,7 +269,7 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 		st.ctrlKey = key
 		foreach (mat in cfg.killMaterials)
 		{
-			local ck = ::Hevko.SpawnControl(vm, { material = mat, varName = cfg.killVar }, "0.000")
+			local ck = H.SpawnControl(vm, { material = mat, varName = cfg.killVar }, "0.000")
 			if (ck) st.kCtrls.append(ck)
 		}
 		return true
@@ -304,7 +299,7 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 	local function DispatchKill(attacker, match, victim, victimIdx, targetType, isHeadshot, isSpecial, isBoss, ztype, now)
 	{
 		local cfg = match.cfg
-		local st = GetPlayerState(attacker)
+		local st = GetPlayerState(attacker, match.key)
 
 		local tier = 1
 		if (isBoss) tier = 4
@@ -486,7 +481,7 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 				victim = victim
 				now = now
 			}
-			try { cfg.onKill(attacker, match.wep, info) } catch (e) {}
+			try { cfg.onKill(attacker, match.wep, info) } catch (e) { H.Warn(cfg.owner + "/onKill", e) }
 		}
 	}
 
@@ -662,9 +657,11 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 
 	local function KillTick(_dt, now)
 	{
+		if (!kev.Configs.len()) return false
 		local anyActive = false
 		local p = null
 		while ((p = Entities.FindByClassname(p, "player")) != null)
+		try
 		{
 			if (!p.IsValid() || !p.IsSurvivor() || IsPlayerABot(p)) continue
 			local pid = p.GetEntityIndex()
@@ -675,20 +672,14 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 				if (pid in kev.Players)
 				{
 					local oldSt = kev.Players[pid]
-					oldSt.activeKey = null
 					oldSt.killUntil = -100.0
 					if (oldSt.vmEnt != null) ReleasePlayerCtrls(oldSt, "0.000")
 				}
 				continue
 			}
 			local cfg = kev.Configs[key]
+			local st = GetPlayerState(p, key)
 			if (cfg.killMaterials.len() == 0) continue
-			local st = GetPlayerState(p)
-			if (st.activeKey != key)
-			{
-				st.activeKey = key
-				st.killUntil = -100.0
-			}
 			local vm = NetProps.GetPropEntity(p, "m_hViewModel")
 			if (!vm || !vm.IsValid()) continue
 			EnsurePlayerCtrls(st, vm, key, cfg)
@@ -699,10 +690,11 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 			if (kStr != st.lastK)
 			{
 				st.lastK = kStr
-				foreach (c in st.kCtrls) ::Hevko.SetControlValue(c, kStr)
+				foreach (c in st.kCtrls) H.SetControlValue(c, kStr)
 			}
 			if (kVal > 0.001) anyActive = true
 		}
+		catch (e) { H.Warn("kill_events/player", e) }
 
 		local stale = []
 		foreach (pid, st in kev.Players)
@@ -717,9 +709,9 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 		return anyActive
 	}
 
-	::Hevko.KillEvents <- kev
+	H.KillEvents <- kev
 
-	::Hevko.RegisterKillEvents <- function(classname, spec)
+	H.BuildKillEvents <- function(spec)
 	{
 		local cfg = {
 			author = ("author" in spec) ? spec.author : "Anokianx"
@@ -767,50 +759,14 @@ if ("Hevko" in getroottable() && !("KillEvents" in ::Hevko))
 			precacheSounds = ("precacheSounds" in spec) ? spec.precacheSounds : []
 			onKill = ("onKill" in spec) ? spec.onKill : null
 		}
-		kev.Configs[classname] <- cfg
-		PrecacheCfg(cfg)
+		return cfg
 	}
 
-	local function EnsureFallbackThink()
-	{
-		local ent = Entities.FindByName(null, "hevko_kill_events_think")
-		if (!ent || !ent.IsValid())
-		{
-			ent = SpawnEntityFromTable("info_target", { targetname = "hevko_kill_events_think" })
-		}
-		if (!ent || !ent.IsValid()) return
-		ent.ValidateScriptScope()
-		local sc = ent.GetScriptScope()
-		sc["HevkoKillEventsThink"] <- function()
-		{
-			local busy = false
-			try { busy = KillTick(0.05, Time()) } catch (e) {}
-			return busy ? 0.05 : 0.16
-		}
-		AddThinkToEnt(ent, "HevkoKillEventsThink")
-	}
-
-	local useCoreTick = ("RegisterTickHook" in ::Hevko)
-	if (useCoreTick)
-	{
-		::Hevko.RegisterTickHook("hevko_kill_events", KillTick)
-	}
-	else
-	{
-		EnsureFallbackThink()
-	}
-
-	::HevkoKillEventsListener <- {
-		function OnGameEvent_round_start(params)
-		{
-			OnReset(params)
-			if (!useCoreTick) EnsureFallbackThink()
-		}
-		function OnGameEvent_map_transition(params) { OnReset(params) }
-		function OnGameEvent_player_death(params) { OnPlayerDeath(params) }
-		function OnGameEvent_infected_death(params) { OnInfectedDeath(params) }
-		function OnGameEvent_witch_killed(params) { OnWitchKilled(params) }
-		function OnGameEvent_tank_killed(params) { OnTankKilled(params) }
-	}
-	__CollectEventCallbacks(::HevkoKillEventsListener, "OnGameEvent_", "GameEventCallbacks", RegisterScriptGameEventListener)
+	H.PrecacheKill <- PrecacheCfg
+	H.RegisterTickHook("kill_events", KillTick)
+	H.RegisterEventHook("reset_runtime", "kill_events", OnReset)
+	H.RegisterEventHook("player_death", "kill_events", OnPlayerDeath)
+	H.RegisterEventHook("infected_death", "kill_events", OnInfectedDeath)
+	H.RegisterEventHook("witch_killed", "kill_events", OnWitchKilled)
+	H.RegisterEventHook("tank_killed", "kill_events", OnTankKilled)
 }

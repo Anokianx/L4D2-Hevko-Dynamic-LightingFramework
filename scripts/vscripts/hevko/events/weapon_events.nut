@@ -1,4 +1,4 @@
-if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
+local H = this.H
 {
 	local wev = {
 		AUTHOR = "Anokianx"
@@ -31,29 +31,15 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 
 	local function ResolveEventKey(wep)
 	{
-		if (!wep || !wep.IsValid()) return null
-		local cls = wep.GetClassname()
-		if (cls == "weapon_melee")
-		{
-			local mname = NetProps.GetPropString(wep, "m_strMapSetScriptName")
-			if (mname && mname.len() > 0)
-			{
-				local mkey = cls + ":" + mname
-				if (mkey in wev.Configs) return mkey
-			}
-		}
-		if (cls in wev.Configs) return cls
-		return null
+		return H.ResolveWeaponKey(wep, wev.Configs)
 	}
 
-	local function GetPlayerState(player)
+	local function CreateState(player, key)
 	{
 		local pid = player.GetEntityIndex()
-		if (!(pid in wev.Players))
-		{
-			wev.Players[pid] <- {
+		wev.Players[pid] <- {
 				player = player
-				activeKey = null
+				activeKey = key
 				vmEnt = null
 				ctrlKey = null
 				fCtrls = []
@@ -66,11 +52,8 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 				reloadUntil = 0.0
 				inReload = false
 				shoveCd = 0.0
-			}
 		}
-		local st = wev.Players[pid]
-		st.player = player
-		return st
+		return wev.Players[pid]
 	}
 
 	local function ReleaseList(list, resetVal)
@@ -105,6 +88,18 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 		st.lastR = "0.000"
 	}
 
+	local function GetPlayerState(player, key)
+	{
+		local pid = player.GetEntityIndex()
+		if (pid in wev.Players)
+		{
+			local st = wev.Players[pid]
+			if (st.player == player && st.activeKey == key) return st
+			ReleasePlayerCtrls(st, null)
+		}
+		return CreateState(player, key)
+	}
+
 	local function EnsurePlayerCtrls(st, vm, key, cfg)
 	{
 		if (!vm || !vm.IsValid()) return false
@@ -132,12 +127,12 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 		st.ctrlKey = key
 		foreach (mat in cfg.fireMaterials)
 		{
-			local cf = ::Hevko.SpawnControl(vm, { material = mat, varName = cfg.fireVar }, "0.000")
+			local cf = H.SpawnControl(vm, { material = mat, varName = cfg.fireVar }, "0.000")
 			if (cf) st.fCtrls.append(cf)
 		}
 		foreach (mat in cfg.reloadMaterials)
 		{
-			local cr = ::Hevko.SpawnControl(vm, { material = mat, varName = cfg.reloadVar }, "0.000")
+			local cr = H.SpawnControl(vm, { material = mat, varName = cfg.reloadVar }, "0.000")
 			if (cr) st.rCtrls.append(cr)
 		}
 		return true
@@ -172,7 +167,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 		local key = ResolveEventKey(wep)
 		if (key == null) return
 		local cfg = wev.Configs[key]
-		local st = GetPlayerState(pl)
+		local st = GetPlayerState(pl, key)
 		local now = Time()
 		local dur = cfg.fireDuration
 		if (dur > 0.0 && now + dur > st.fireUntil)
@@ -182,7 +177,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 		}
 		if (cfg.onFire != null)
 		{
-			try { cfg.onFire(pl, wep, params) } catch (e) {}
+			try { cfg.onFire(pl, wep, params) } catch (e) { H.Warn(cfg.owner + "/onFire", e) }
 		}
 	}
 
@@ -195,22 +190,24 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 		local key = ResolveEventKey(wep)
 		if (key == null) return
 		local cfg = wev.Configs[key]
-		local st = GetPlayerState(pl)
+		local st = GetPlayerState(pl, key)
 		local now = Time()
 		st.inReload = true
 		st.reloadStart = now
 		st.reloadUntil = now + cfg.reloadDuration
 		if (cfg.onReload != null)
 		{
-			try { cfg.onReload(pl, wep, params) } catch (e) {}
+			try { cfg.onReload(pl, wep, params) } catch (e) { H.Warn(cfg.owner + "/onReload", e) }
 		}
 	}
 
 	local function EventTick(dt, now)
 	{
+		if (!wev.Configs.len()) return false
 		local anyActive = false
 		local p = null
 		while ((p = Entities.FindByClassname(p, "player")) != null)
+		try
 		{
 			if (!p.IsValid() || !p.IsSurvivor() || IsPlayerABot(p)) continue
 			local pid = p.GetEntityIndex()
@@ -232,14 +229,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 			}
 
 			local cfg = wev.Configs[key]
-			local st = GetPlayerState(p)
-			if (st.activeKey != key)
-			{
-				st.activeKey = key
-				st.inReload = false
-				st.fireUntil = 0.0
-				st.reloadUntil = 0.0
-			}
+			local st = GetPlayerState(p, key)
 
 			local vm = NetProps.GetPropEntity(p, "m_hViewModel")
 			if (!vm || !vm.IsValid()) continue
@@ -253,7 +243,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 				st.reloadUntil = now + cfg.reloadDuration
 				if (cfg.onReload != null)
 				{
-					try { cfg.onReload(p, wep, null) } catch (e) {}
+					try { cfg.onReload(p, wep, null) } catch (e) { H.Warn(cfg.owner + "/onReload", e) }
 				}
 			}
 			else if (!reloading && st.inReload && now >= st.reloadStart + cfg.reloadCancelMinTime)
@@ -280,7 +270,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 						}
 						if (cfg.onShove != null)
 						{
-							try { cfg.onShove(p, wep, now) } catch (e2) {}
+							try { cfg.onShove(p, wep, now) } catch (e2) { H.Warn(cfg.owner + "/onShove", e2) }
 						}
 					}
 				}
@@ -297,7 +287,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 				local rt = now - st.reloadStart
 				if (cfg.reloadCurve != null)
 				{
-					try { rVal = cfg.reloadCurve(rt, cfg.reloadDuration) } catch (e) { rVal = 0.0 }
+					try { rVal = cfg.reloadCurve(rt, cfg.reloadDuration) } catch (e) { H.Warn(cfg.owner + "/reloadCurve", e); rVal = 0.0 }
 				}
 				else
 				{
@@ -306,7 +296,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 				if (cfg.reloadFireBoost != null)
 				{
 					local boost = 0.0
-					try { boost = cfg.reloadFireBoost(rt, cfg.reloadDuration) } catch (e) { boost = 0.0 }
+					try { boost = cfg.reloadFireBoost(rt, cfg.reloadDuration) } catch (e) { H.Warn(cfg.owner + "/reloadFireBoost", e); boost = 0.0 }
 					if (boost > fVal) fVal = boost
 				}
 			}
@@ -320,12 +310,12 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 			if (fStr != st.lastF)
 			{
 				st.lastF = fStr
-				foreach (c in st.fCtrls) ::Hevko.SetControlValue(c, fStr)
+				foreach (c in st.fCtrls) H.SetControlValue(c, fStr)
 			}
 			if (rStr != st.lastR)
 			{
 				st.lastR = rStr
-				foreach (c in st.rCtrls) ::Hevko.SetControlValue(c, rStr)
+				foreach (c in st.rCtrls) H.SetControlValue(c, rStr)
 			}
 
 			if (fVal > 0.001 || rVal > 0.001 || st.inReload)
@@ -334,6 +324,7 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 			}
 		}
 
+		catch (e) { H.Warn("weapon_events/player", e) }
 		local stale = []
 		foreach (pid, st in wev.Players)
 		{
@@ -348,9 +339,9 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 		return anyActive
 	}
 
-	::Hevko.WeaponEvents <- wev
+	H.WeaponEvents <- wev
 
-	::Hevko.RegisterWeaponEvents <- function(classname, spec)
+	H.BuildWeaponEvents <- function(spec)
 	{
 		local baseMats = ("materials" in spec) ? spec.materials : []
 		local cfg = {
@@ -374,50 +365,12 @@ if ("Hevko" in getroottable() && !("WeaponEvents" in ::Hevko))
 			onReload = ("onReload" in spec) ? spec.onReload : null
 			onShove = ("onShove" in spec) ? spec.onShove : null
 		}
-		wev.Configs[classname] <- cfg
-		PrecacheList(cfg.precacheSounds)
+		return cfg
 	}
 
-	if (("RegisterEventHook" in ::Hevko) && ("RegisterTickHook" in ::Hevko))
-	{
-		::Hevko.RegisterEventHook("reset_runtime", "hevko_weapon_events", OnReset)
-		::Hevko.RegisterEventHook("weapon_fire", "hevko_weapon_events", OnFire)
-		::Hevko.RegisterEventHook("weapon_reload", "hevko_weapon_events", OnReload)
-		::Hevko.RegisterTickHook("hevko_weapon_events", EventTick)
-	}
-	else
-	{
-		local function EnsureFallbackThink()
-		{
-			local ent = Entities.FindByName(null, "hevko_weapon_events_think")
-			if (!ent || !ent.IsValid())
-			{
-				ent = SpawnEntityFromTable("info_target", { targetname = "hevko_weapon_events_think" })
-			}
-			if (!ent || !ent.IsValid()) return
-			ent.ValidateScriptScope()
-			local sc = ent.GetScriptScope()
-			sc["HevkoWeaponEventsThink"] <- function()
-			{
-				local now = Time()
-				local busy = false
-				try { busy = EventTick(0.05, now) } catch (e) {}
-				return busy ? 0.05 : 0.16
-			}
-			AddThinkToEnt(ent, "HevkoWeaponEventsThink")
-		}
-
-		::HevkoWeaponEventsFallback <- {
-			function OnGameEvent_round_start(params)
-			{
-				OnReset(params)
-				EnsureFallbackThink()
-			}
-			function OnGameEvent_map_transition(params) { OnReset(params) }
-			function OnGameEvent_weapon_fire(params) { OnFire(params); EventTick(0.0, Time()) }
-			function OnGameEvent_weapon_reload(params) { OnReload(params); EventTick(0.0, Time()) }
-		}
-		__CollectEventCallbacks(::HevkoWeaponEventsFallback, "OnGameEvent_", "GameEventCallbacks", RegisterScriptGameEventListener)
-		EnsureFallbackThink()
-	}
+	H.PrecacheWeapon <- function(cfg) { PrecacheList(cfg.precacheSounds) }
+	H.RegisterEventHook("reset_runtime", "weapon_events", OnReset)
+	H.RegisterEventHook("weapon_fire", "weapon_events", OnFire)
+	H.RegisterEventHook("weapon_reload", "weapon_events", OnReload)
+	H.RegisterTickHook("weapon_events", EventTick)
 }
